@@ -1,0 +1,61 @@
+name: native dev container check
+
+on:
+  push:
+    branches:
+      - amd64-check
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            official: true
+          - os: ubuntu-24.04-arm
+            official: false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 1
+      - name: Host
+        run: |
+          uname -m; nproc; free -g | head -2; df -h / | tail -1
+          docker version --format 'docker server {{.Server.Os}}/{{.Server.Arch}} {{.Server.Version}}'
+      - name: Build OS-Labs/.devcontainer/arm64
+        run: |
+          s=$(date +%s)
+          docker build --pull --progress=plain -t oslab-native OS-Labs/.devcontainer/arm64 > build.log 2>&1 || { tail -80 build.log; exit 1; }
+          echo "build secs=$(( $(date +%s) - s ))"
+          grep -oE "Setting up (gcc-aarch64-linux-gnu|gcc-riscv64-linux-gnu|clang-tidy-1[0-9]) [^ ]*|riscv64 cross toolchain is not available[^\"]*|could not use apt.llvm.org|sed-4.8.tar.xz: OK" build.log | sort -u
+      - name: Image contents
+        run: docker run --rm oslab-native bash -c 'uname -m; aarch64-linux-gnu-gcc --version | head -1; qemu-system-aarch64 --version | head -1; gdb --version | head -1; command -v sed; sed --version | head -1; ls -l /usr/bin/read_procmgr_elf_tool /usr/bin/chcompress; id stu; id runner'
+      - name: Labs with the new image
+        run: bash .github/amd64-check/run-labs.sh oslab-native native
+      - name: Labs with ipads/oslab:25.03
+        if: matrix.official
+        run: |
+          docker pull ipads/oslab:25.03
+          bash .github/amd64-check/run-labs.sh ipads/oslab:25.03 official
+      - name: Compare the kernel images
+        if: matrix.official
+        run: python3 .github/amd64-check/kernel-sans-ramdisk.py results/native/imgs results/official/imgs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.os }}
+          path: |
+            build.log
+            results/
