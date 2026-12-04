@@ -1,0 +1,35 @@
+name: arm64 grade recheck
+
+on:
+  push:
+    branches:
+      - amd64-check
+    paths:
+      - .github/workflows/arm64-grade-recheck.yml
+      - .github/amd64-check/grade-recheck.sh
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  recheck:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 1
+      - name: Build OS-Labs/.devcontainer/arm64
+        run: docker build --pull -q -t oslab-native OS-Labs/.devcontainer/arm64 > build.log 2>&1 || { tail -80 build.log; exit 1; }
+      - name: Grade again
+        run: bash .github/amd64-check/grade-recheck.sh oslab-native
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recheck-arm64
+          path: results/

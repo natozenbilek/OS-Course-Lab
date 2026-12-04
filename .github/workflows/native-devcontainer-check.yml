@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - amd64-check
+    paths-ignore:
+      - .github/workflows/arm64-grade-recheck.yml
+      - .github/amd64-check/grade-recheck.sh
   workflow_dispatch:
 
 permissions:
