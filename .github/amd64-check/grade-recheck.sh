@@ -1,40 +1,31 @@
 #!/usr/bin/env bash
 # usage: grade-recheck.sh <image>
-# On the arm64 runner, make grade of Labs 1-4 stopped with a UnicodeDecodeError
-# in Scripts/expect.py. This runs the starter-code grade of Labs 1-4 twice as
-# is, saves the raw serial output of Lab 1 with the bytes that are not UTF-8,
-# and grades once more in a copy where expect.py decodes with
-# codec_errors="replace" (the copy only; nothing in the repository changes).
+# On the arm64 runner, make grade of Labs 1-4 printed "Score: 1/100".
+# Suspected cause: the qemu-grade target runs Scripts/change_serial, an x86-64
+# binary, which cannot run on an arm64 host without x86 emulation (binfmt).
+# This shows the host's binfmt entries, runs change_serial directly, grades
+# Labs 1-5 as they are, then installs Ubuntu's qemu-user-static on the host
+# (which registers x86-64 emulation) and grades again. Nothing in the
+# repository is changed.
 set -u
 img=$1
 here=$(cd "$(dirname "$0")" && pwd)
-out=$GITHUB_WORKSPACE/results/recheck; mkdir -p "$out"
-work=/tmp/w-recheck; rm -rf "$work"; mkdir -p "$work"
+out=$GITHUB_WORKSPACE/results/recheck2; mkdir -p "$out"
+work=/tmp/w-recheck2; rm -rf "$work"; mkdir -p "$work"
 cp -a "$GITHUB_WORKSPACE/OS-Labs" "$work/OS-Labs"
 dr() { docker run --rm --user "$(id -u):$(id -g)" -v "$work/OS-Labs:/work/OS-Labs" \
          -v "$here:/s:ro" -v "$out:/out" "$img" bash -c "$1"; }
 {
-  echo "## recheck ($img) on $(uname -m)"
-  dr 'bash /s/labgrade.sh /work/OS-Labs as-is-1 /out/as-is-1 1 2 3 4'
-  dr 'bash /s/labgrade.sh /work/OS-Labs as-is-2 /out/as-is-2 1 2 3 4'
-  dr 'cd /work/OS-Labs/Lab1 && make build > /dev/null 2>&1; timeout 15 make qemu < /dev/null > /out/lab1-qemu-raw.bin 2>&1; echo "Lab1 make qemu rc=$?"'
-  python3 - "$out/lab1-qemu-raw.bin" <<'PY'
-import sys
-b = open(sys.argv[1], "rb").read()
-bad = []
-i = 0
-while i < len(b):
-    try:
-        b[i:].decode("utf-8")
-        break
-    except UnicodeDecodeError as e:
-        bad.append(i + e.start)
-        i = i + e.start + 1
-print(f"Lab1 raw serial output: {len(b)} bytes, {len(bad)} not valid UTF-8")
-for p in bad[:5]:
-    print(f"  offset {p}: {b[max(0,p-40):p+8]!r}")
-PY
-  sed -i 's/encoding="utf-8"/encoding="utf-8", codec_errors="replace"/' "$work/OS-Labs/Scripts/expect.py"
-  grep -n 'codec_errors' "$work/OS-Labs/Scripts/expect.py"
-  dr 'bash /s/labgrade.sh /work/OS-Labs replace /out/replace 1 2 3 4'
+  echo "## recheck2 ($img) on $(uname -m)"
+  echo "host binfmt entries: $(ls /proc/sys/fs/binfmt_misc/ | tr '\n' ' ')"
+  file "$work/OS-Labs/Scripts/change_serial"
+  dr 'cd /work/OS-Labs/Lab1 && make build > /dev/null 2>&1
+      ../Scripts/change_serial build/kernel.img TESTSERIAL01; echo "change_serial, run directly: rc=$?"
+      sh -c "../Scripts/change_serial build/kernel.img TESTSERIAL01" > /out/change-serial-sh.txt 2>&1; echo "change_serial via sh (as make runs it): rc=$?"
+      echo "  first output bytes:"; head -c 200 /out/change-serial-sh.txt | od -An -c | head -4'
+  dr 'bash /s/labgrade.sh /work/OS-Labs no-x86-emulation /out/no-emu 1 2 3 4 5'
+  sudo apt-get -qq update > /dev/null && sudo apt-get -qq install -y qemu-user-static > /dev/null 2>&1
+  echo "after installing qemu-user-static: host binfmt entries: $(ls /proc/sys/fs/binfmt_misc/ | tr '\n' ' ')"
+  dr 'cd /work/OS-Labs/Lab1 && ../Scripts/change_serial build/kernel.img TESTSERIAL01; echo "change_serial, run directly: rc=$?"'
+  dr 'bash /s/labgrade.sh /work/OS-Labs x86-emulation /out/emu 1 2 3 4 5'
 } 2>&1 | tee "$out/summary.txt"
